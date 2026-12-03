@@ -430,6 +430,7 @@ public class MainActivity extends Activity implements FmoClient.Listener {
     private volatile boolean roomPollRun = false;
     private LinearLayout roomBox;
     private static java.util.ArrayList<String[]> NET_ROOMS = new java.util.ArrayList<>();
+    private volatile boolean netRoomsAuthoritative = false;
 
     /** [FIX 3.2.29] 公开版屏蔽的房间：438.500中继 / 省红十字（id 与名称双重判断，改号也不会错）。 */
     private static String[] PUBLIC_HIDDEN_IDS = { "room1", "room4" };
@@ -480,6 +481,8 @@ public class MainActivity extends Activity implements FmoClient.Listener {
     private int lastAnimatedNavPage = -1;
     private final java.util.LinkedHashMap<String, Runnable> pendingAccountActions = new java.util.LinkedHashMap<>();
     private int rxCallSrc = 0, rxCallDst = 0;
+    private boolean rxCallIsBm = false;
+    private int lastDmrPeerId = 0, lastBmPeerId = 0;
     private long rxCallStart = 0, txCallStart = 0;
     private final java.util.ArrayList<String> callHistory = new java.util.ArrayList<>();
     private android.os.Handler ui = new android.os.Handler();
@@ -4738,7 +4741,7 @@ public class MainActivity extends Activity implements FmoClient.Listener {
             for (String part : sb.toString().split(",")) {
                 try { first = Integer.parseInt(part.split(":", 2)[0].trim()); break; } catch (Exception ignored) {}
             }
-            p.set("bmTg", String.valueOf(first));
+            p.saveBmTg(first);
         }
         buildBmTgButtons();
         toast("已删除 TG" + tg);
@@ -4747,7 +4750,7 @@ public class MainActivity extends Activity implements FmoClient.Listener {
 
 
     private void switchBmTg(int tg) {
-        p.set("bmTg", String.valueOf(tg));
+        p.saveBmTg(tg);
         if (bmNow != null) bmNow.setText("当前组: " + tg + " · 单工");
         setBmStatus(bmHbp != null && bmHbp.isConnected(), false, null);
         buildBmTgButtons();
@@ -5081,7 +5084,7 @@ public class MainActivity extends Activity implements FmoClient.Listener {
         if (modules == null || modules.trim().isEmpty()) modules = "A";
         String mod = p.dstarModule();
         if (mod.length() != 1 || modules.indexOf(mod.charAt(0)) < 0) mod = modules.toUpperCase(java.util.Locale.US).indexOf('A') >= 0 ? "A" : String.valueOf(modules.charAt(0));
-        p.set("dstarServer", sid); p.set("dstarModule", mod);
+        p.saveDstarSelection(sid, mod);
         if (dstarServerBtn != null) dstarServerBtn.setText(dstarServerName(sid));
         if (dstarModuleBtn != null) dstarModuleBtn.setText("模块 " + mod);
         if (dstarServerLine != null) dstarServerLine.setText("DCS 服务器: " + dstarServerName(sid) + " · 模块: " + mod);
@@ -5093,10 +5096,10 @@ public class MainActivity extends Activity implements FmoClient.Listener {
             if(DSTAR_SERVERS[i][0].equalsIgnoreCase(p.dstarServer())) current=i;
         }
         showSearchablePicker("选择 D-Star 服务器", labels, current, which -> {
-            String id=DSTAR_SERVERS[which][0]; p.set("dstarServer",id);
+            String id=DSTAR_SERVERS[which][0];
             String mods=dstarSupportedModules(id);
             if (mods == null || mods.trim().isEmpty()) mods = "A";
-            p.set("dstarModule","XLXHLJ".equalsIgnoreCase(id) ? "A" : String.valueOf(mods.charAt(0)));
+            p.saveDstarSelection(id, "XLXHLJ".equalsIgnoreCase(id) ? "A" : String.valueOf(mods.charAt(0)));
             disconnectDstarDirect(); updateDstarSelectors(); updateModeLabel();
         });
     }
@@ -5104,7 +5107,7 @@ public class MainActivity extends Activity implements FmoClient.Listener {
         String sid = p.dstarServer(); String mods = dstarSupportedModules(sid); String[] labels = new String[mods.length()]; int current=0;
         for(int i=0;i<mods.length();i++){ char mc=mods.charAt(i); String moduleLabel = DStarServers.moduleLabel(sid, String.valueOf(mc)); String suffix = moduleLabel.isEmpty() ? "" : " · " + moduleLabel; labels[i]="模块 "+mc+suffix; if(String.valueOf(mc).equalsIgnoreCase(p.dstarModule())) current=i; }
         showSearchablePicker("选择 D-Star 模块", labels, current, which -> {
-            p.set("dstarModule",String.valueOf(mods.charAt(which))); disconnectDstarDirect(); updateDstarSelectors(); updateModeLabel();
+            p.saveDstarSelection(p.dstarServer(), String.valueOf(mods.charAt(which))); disconnectDstarDirect(); updateDstarSelectors(); updateModeLabel();
         });
     }
     private void connectDstar() {
@@ -5269,14 +5272,14 @@ public class MainActivity extends Activity implements FmoClient.Listener {
         if(YsfServers.count()<=0){toast("YSF 服务器列表为空，请先更新服务器列表");return;}
         String[] labels=new String[YsfServers.count()];
         for(int i=0;i<labels.length;i++)labels[i]=YsfServers.name(i);
-        showSearchablePicker("选择 YSF 反射器", labels, ysfServerIndex(), which -> { p.set("ysfServer",YsfServers.id(which)); disconnectYsf(); updateYsfSelectors(); updateModeLabel(); });
+        showSearchablePicker("选择 YSF 反射器", labels, ysfServerIndex(), which -> { p.saveYsfServer(YsfServers.id(which)); disconnectYsf(); updateYsfSelectors(); updateModeLabel(); });
     }
     private void ensureYsfClient(){if(ysfDirect!=null)return;ysfDirect=new YsfClient();ysfDirect.setListener(new YsfClient.Listener(){@Override public void onState(int st,String msg){ysfActive=st==1;ysfConnecting=st==0;safeUi(()->{paintYsfConnectIcon();if(ysfCallState!=null){if(st==1){ysfCallState.setText("空闲");ysfCallState.setTextColor(SUB);if(ysfCallLine!=null){ysfCallLine.setText("等待呼叫");ysfCallLine.setTextColor(TXT);}}else if(st==2||st==3){ysfCallState.setText("未连接");ysfCallState.setTextColor(SUB);}else{ysfCallState.setText("连接中");ysfCallState.setTextColor(BLUE);}}updateModeLabel();});}@Override public void onVoice(String call,short[] pcm){if(!ysfActive||pcm==null||pcm.length==0)return;markModeSignal(5);if(!listenMode(5))return;if(audio!=null&&!rxPlaybackBlocked())audio.playRaw(pcm);if(call==null||call.trim().isEmpty())return;final String who=call.trim();ysfLastPeer=who;if(ysfRxStart==0)ysfRxStart=System.currentTimeMillis();long now=System.currentTimeMillis();boolean changed=!who.equals(ysfUiLastCall);if(!changed&&now-ysfUiLastAt<500L)return;ysfUiLastCall=who;ysfUiLastAt=now;safeUi(()->{setLastCall(5,who);if(ysfCallState!=null){ysfCallState.setText("接收中");ysfCallState.setTextColor(BLUE);}if(ysfCallLine!=null){ysfCallLine.setText(who);ysfCallLine.setTextColor(RED);}});}@Override public void onEnd(String call,int sec){String peer=(call==null||call.trim().isEmpty())?ysfLastPeer:call.trim();addYsfLog("接收",peer,sec);ysfLastPeer="";ysfRxStart=0;ysfUiLastCall="";ysfUiLastAt=0L;safeUi(()->{if(ysfCallState!=null){ysfCallState.setText("空闲");ysfCallState.setTextColor(SUB);}if(ysfCallLine!=null){ysfCallLine.setText("等待呼叫");ysfCallLine.setTextColor(TXT);}});}@Override public void onLog(String msg){log(msg);}});}
     private void connectYsf() {
         if (ysfActive()) { disconnectYsf(); return; }
         ensureYsfClient();
         int i = ysfServerIndex();
-        if (i < 0) { i = 0; if (YsfServers.count() > 0) p.set("ysfServer", YsfServers.id(0)); }
+        if (i < 0) { i = 0; if (YsfServers.count() > 0) p.saveYsfServer(YsfServers.id(0)); }
         String call = p.ysfCallsign();
         if (call.isEmpty()) { toast("请先在设置里保存 YSF 呼号"); return; }
         if (YsfServers.count() <= 0) { toast("YSF 服务器列表为空，请先更新服务器列表"); return; }
@@ -5562,7 +5565,7 @@ public class MainActivity extends Activity implements FmoClient.Listener {
         hqRxStart = 0; hqRxPeer = ""; hqTxFrames = 0;
         hqCallHoldUntil = 0; hqLastPeer = "";
         hqStopAsync();
-        p.set("netRoom", id);
+        p.saveNetRoom(id);
         p.set("modeNetwork", "1");
         if (hqStatus != null) setHqStatus("状态: 正在切换频道… " + roomName(id));
         if (hqCallState != null) { hqCallState.setText("切换中"); hqCallState.setTextColor(BLUE); }
@@ -5589,7 +5592,7 @@ public class MainActivity extends Activity implements FmoClient.Listener {
         if (networkConnecting) return;
         if (p.callsign().isEmpty() || p.password().length() < 6) { toast("请先在「身份设置与注册」里保存呼号和协会密码"); return; }
         String rid = effectiveNetRoom();
-        p.set("netRoom", rid);
+        p.saveNetRoom(rid);
         activeVoiceKind = "network";
         networkWanted = true;
         networkConnecting = true;
@@ -5696,8 +5699,11 @@ public class MainActivity extends Activity implements FmoClient.Listener {
     }
 
     private String effectiveNetRoom() {
-        String want = p.netRoom();
+        String want = p.netRoom().trim();
         for (String[] r : NET_ROOMS) if (r[0].equals(want)) return want;
+        // The built-in room table is only a placeholder. Forcing the first room
+        // before the server list arrives destroys the user's saved custom room.
+        if (!want.isEmpty() && !netRoomsAuthoritative) return want;
         return NET_ROOMS.isEmpty() ? "hrb48k" : NET_ROOMS.get(0)[0];
     }
 
@@ -5765,6 +5771,17 @@ public class MainActivity extends Activity implements FmoClient.Listener {
     }
 
     private int defaultPage() {
+        int lastMode = p.lastVoiceMode();
+        int lastPage = lastMode == 0 ? PAGE_DIGITAL
+                : lastMode == 1 ? PAGE_ANALOG
+                : lastMode == 2 ? PAGE_BM
+                : lastMode == 3 ? PAGE_NETWORK
+                : lastMode == 4 ? PAGE_DSTAR
+                : lastMode == 5 ? PAGE_YSF
+                : lastMode == 6 ? PAGE_P25
+                : lastMode == 7 ? PAGE_NXDN
+                : lastMode == 8 ? PAGE_NRL : -1;
+        if (lastPage >= 0 && pageEnabled(lastPage)) return lastPage;
         if (pageEnabled(PAGE_NETWORK)) return PAGE_NETWORK;
         if (!BuildConfig.PUBLIC_EDITION) {
             if (pageEnabled(PAGE_ANALOG)) return PAGE_ANALOG;
@@ -5893,7 +5910,7 @@ public class MainActivity extends Activity implements FmoClient.Listener {
         int newMode = navModeForPage(i);
         mode = newMode;
         if (newMode >= 0 && newMode <= 8) lastCommMode = newMode;
-        if (newMode >= 0 && newMode <= 8) { try { p.set("lastVoiceMode", String.valueOf(newMode)); } catch (Throwable ignored) {} }
+        if (newMode >= 0 && newMode <= 8) { try { p.saveLastVoiceMode(newMode); } catch (Throwable ignored) {} }
         int[] allPages = { PAGE_DIGITAL, PAGE_BM, PAGE_ANALOG, PAGE_NETWORK, PAGE_DSTAR,
                 PAGE_YSF, PAGE_P25, PAGE_NXDN, PAGE_NRL, PAGE_NET_RADIO, PAGE_SETTINGS };
         for (int pi : allPages) {
@@ -5953,11 +5970,14 @@ public class MainActivity extends Activity implements FmoClient.Listener {
         int newSlot = TGS[idx][1];
         boolean wasConnected = hbp != null && hbp.isRunning();
         if (hbp != null) { try { hbp.stop(); } catch (Throwable ignored) {} hbp = null; }
-        p.set("tg", String.valueOf(newTg));
-        p.set("tgSlot", String.valueOf(newSlot));
-        int monitor = 0;
-        for (int[] t : TGS) if (t[0] != newTg) { monitor = t[0]; break; }
-        p.set("monitorTg", String.valueOf(monitor));
+        int monitor = p.monitorTg();
+        boolean monitorValid = false;
+        for (int[] t : TGS) if (t[0] == monitor && t[0] != newTg) { monitorValid = true; break; }
+        if (!monitorValid) {
+            monitor = 0;
+            for (int[] t : TGS) if (t[0] != newTg) { monitor = t[0]; break; }
+        }
+        p.saveDigitalSelection(newTg, newSlot, monitor);
         updateGroupUI();
         updateModeLabel();
         log("选择通话组: " + tgDescription());
@@ -6909,7 +6929,7 @@ public class MainActivity extends Activity implements FmoClient.Listener {
     private void handleHbpRxStart(boolean bm, int src, int dst) {
         markModeSignal(bm ? 2 : 0);
         if (!rxActive && voc != null) synchronized (voc) { voc.reset(); }
-        rxActive = true; rxCallSrc = src; rxCallDst = dst; rxCallStart = System.currentTimeMillis();
+        rxActive = true; rxCallIsBm = bm; rxCallSrc = src; rxCallDst = dst; rxCallStart = System.currentTimeMillis();
         if (p.alertCalls()) notifyAlert(bm ? "DMR 通话" : "ARCH 通话", contactLabel(src) + " 正在发射");
         ui.post(() -> {
             if (bm) {
@@ -6961,7 +6981,8 @@ public class MainActivity extends Activity implements FmoClient.Listener {
         int finalSec = rxActive && seconds <= 0 && rxCallStart > 0
                 ? (int)((System.currentTimeMillis() - rxCallStart) / 1000) : seconds;
         int finalTg = bm ? dst : (rxCallDst == 0 ? dst : rxCallDst);
-        rxActive = false; rxCallStart = 0;
+        if (bm) lastBmPeerId = src; else lastDmrPeerId = src;
+        rxActive = false; rxCallIsBm = false; rxCallStart = 0;
         ui.post(() -> {
             setLastCall(bm ? 2 : 0, contactLabel(src));
             if (bm) {
@@ -7646,8 +7667,9 @@ public class MainActivity extends Activity implements FmoClient.Listener {
         if (a.toString().equals(b.toString())) return;
         String oldRoom = p.netRoom();
         NET_ROOMS = f;
+        netRoomsAuthoritative = true;
         String keep = effectiveNetRoom();
-        p.set("netRoom", keep);
+        p.saveNetRoom(keep);
         buildRoomList(); updateModeLabel();
         if (hqActive && !keep.equals(oldRoom)) beginRoomSwitch(keep);
     }
@@ -8091,22 +8113,48 @@ public class MainActivity extends Activity implements FmoClient.Listener {
     }
 
     private void refreshContactInfo() {
-        if (contactStatus == null) return;
-        if (contacts != null && contacts.isLoaded())
-            contactStatus.setText("通讯录: 已加载 " + contacts.count() + " 条");
-        else
-            contactStatus.setText("通讯录: 未加载，暂时显示DMR ID");
+        if (contactStatus != null) {
+            if (contacts != null && contacts.isLoaded())
+                contactStatus.setText("通讯录: 已加载 " + contacts.count() + " 条");
+            else
+                contactStatus.setText("通讯录: 未加载，暂时显示DMR ID");
+        }
+        refreshCurrentDmrContactLabels();
+    }
+
+    /** Contact data often arrives after the first voice header. Repair the live label when it does. */
+    private void refreshCurrentDmrContactLabels() {
+        if (contacts == null || !contacts.isLoaded()) return;
+        if (rxActive && rxCallSrc > 0) {
+            String live = contactLabel(rxCallSrc);
+            if (rxCallIsBm) {
+                if (bmCallLine != null && bmCallLine.getCurrentTextColor() == RED) bmCallLine.setText(live);
+            } else if (nowCall != null && nowCall.getCurrentTextColor() == RED) {
+                nowCall.setText(live);
+            }
+        }
+        if (lastDmrPeerId > 0 && dmrLastLine != null) {
+            dmrLastLine.setText("上次呼叫：" + contactLabel(lastDmrPeerId));
+            dmrLastLine.setTextColor(CYAN);
+        }
+        if (lastBmPeerId > 0 && bmLastLine != null) {
+            bmLastLine.setText("上次呼叫：" + contactLabel(lastBmPeerId));
+            bmLastLine.setTextColor(CYAN);
+        }
     }
 
  /** 每个账号第一次成功登录协会服务器时自动下载一次通讯录，之后只手动更新。 */
     private void maybeAutoDownloadContacts(final int dmrId, final int essid) {
         if (p == null || contacts == null || dmrId <= 0) return;
         if (p.contactAutoDownloaded(dmrId, essid)) return;
-        p.markContactAutoDownloaded(dmrId, essid);
         if (contactStatus != null) contactStatus.setText("通讯录: 首次登录，正在自动下载…");
         contacts.refreshAsync(() -> ui.post(() -> {
             refreshContactInfo();
-            if (contacts.lastError() != null) toast("通讯录自动下载失败，请手动更新");
+            if (contacts.lastRefreshSucceeded()) {
+                p.markContactAutoDownloaded(dmrId, essid);
+            } else {
+                toast("通讯录自动下载失败，将稍后重试");
+            }
         }));
     }
 
@@ -8119,9 +8167,10 @@ public class MainActivity extends Activity implements FmoClient.Listener {
     }
 
     private void loadTalkgroupsFromPrefs() {
-        // 启动时先只显示公开四组。授权组必须等账号登录返回 talkgroups 后再出现，
-        // 防止旧缓存或旧自定义配置把红十字组/460175组泄露给未授权账号。
-        applyTalkgroups(new org.json.JSONArray(), false);
+        // null means the account server has not confirmed the catalogue yet.
+        // Show the public base list, but never overwrite a saved selection until
+        // an authoritative talkgroup array arrives.
+        applyTalkgroups(null, false);
     }
 
     private void appendDigitalTg(java.util.ArrayList<int[]> ids, java.util.ArrayList<String> names,
@@ -8132,15 +8181,17 @@ public class MainActivity extends Activity implements FmoClient.Listener {
     }
 
     /**
-     * Digital-relay catalog contract:
-     *   base: 460451 TS1, 46002 TS2, 46020 TS1, 46001 TS2
+     * Digital-relay catalogue contract:
+     *   base: 460451 TS1, 46002 TS2, 46020 TS1, 46001 TS2, 4602 TS2, 11 TS2
      *   privileged, only when returned by /api/account/login:
      *     10 TS1, 460175 TS2
-     * Server talkgroup data is never allowed to change the canonical TG/slot mapping.
+     * An authoritative server array may remove an unavailable selection; the
+     * provisional startup list must not.
      */
     private boolean applyTalkgroups(org.json.JSONArray arr, boolean save) {
+        boolean authoritative = arr != null;
         boolean allow10 = false, allow175 = false;
-        if (arr != null) {
+        if (authoritative) {
             for (int i = 0; i < arr.length(); i++) {
                 try {
                     int id = arr.getJSONObject(i).optInt("id", 0);
@@ -8157,17 +8208,29 @@ public class MainActivity extends Activity implements FmoClient.Listener {
         appendDigitalTg(ids, names, 46002, 2, "二区组");
         appendDigitalTg(ids, names, 46020, 1, "广州组");
         appendDigitalTg(ids, names, 46001, 2, "全国组");
+        appendDigitalTg(ids, names, 4602, 2, "协会组");
+        appendDigitalTg(ids, names, 11, 2, "私聊组");
         TGS = ids.toArray(new int[0][]);
         TGNAMES = names.toArray(new String[0]);
-        boolean found = false;
-        for (int i = 0; i < TGS.length; i++) if (TGS[i][0] == p.tg()) { found = true; break; }
-        if (!found) p.set("tg", String.valueOf(TGS[0][0]));
-        int pos = 0;
-        for (int i = 0; i < TGS.length; i++) if (TGS[i][0] == p.tg()) { pos = i; break; }
-        p.set("tgSlot", String.valueOf(TGS[pos][1]));
-        int mon = 0;
-        for (int i = 0; i < TGS.length; i++) if (i != pos) { mon = TGS[i][0]; break; }
-        p.set("monitorTg", String.valueOf(mon));
+
+        int selected = p.tg();
+        int pos = -1;
+        for (int i = 0; i < TGS.length; i++) if (TGS[i][0] == selected) { pos = i; break; }
+        if (pos < 0 && authoritative && TGS.length > 0) {
+            selected = TGS[0][0];
+            pos = 0;
+        }
+        if (pos >= 0) {
+            int monitor = p.monitorTg();
+            boolean monitorValid = false;
+            for (int[] t : TGS) if (t[0] == monitor && t[0] != selected) { monitorValid = true; break; }
+            if (!monitorValid) {
+                monitor = 0;
+                for (int[] t : TGS) if (t[0] != selected) { monitor = t[0]; break; }
+            }
+            p.saveDigitalSelection(selected, TGS[pos][1], monitor);
+        }
+
         if (save) {
             StringBuilder sb = new StringBuilder("[");
             for (int i = 0; i < TGS.length; i++) {
@@ -8176,7 +8239,7 @@ public class MainActivity extends Activity implements FmoClient.Listener {
                   .append(",\"name\":\"").append(TGNAMES[i].replace("\\", "\\\\").replace("\"", "\\\"")).append("\"}");
             }
             sb.append(']');
-            p.set("talkgroups", sb.toString());
+            p.setSync("talkgroups", sb.toString());
         }
         if (tgRow != null) rebuildTalkgroupButtons();
         updateGroupUI();
@@ -8430,6 +8493,7 @@ public class MainActivity extends Activity implements FmoClient.Listener {
     }
 
     @Override protected void onPause() {
+        try { if (p != null) p.commitSelectionCheckpoint(); } catch (Throwable ignored) {}
         ArchAppState.visible = false;                       // [3.2.30]
         // [3.2.47] 只有真正切到别的应用才暂停；息屏时继续播放
         boolean screenOff = false;

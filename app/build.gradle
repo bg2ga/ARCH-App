@@ -14,15 +14,15 @@ android {
         publicEdition {
             dimension "edition"
             applicationId "cn.arch.dmr.public"
-            versionCode 678
-            versionName "3.2.160-PUBLIC"
+            versionCode 680
+            versionName "3.2.162-PUBLIC"
             manifestPlaceholders = [appLabel: "ARCH"]
             buildConfigField "boolean", "PUBLIC_EDITION", "true"
             buildConfigField "boolean", "HYTERA_EDITION", "false"
             buildConfigField "boolean", "OVERSEAS_EDITION", "false"
             buildConfigField "String", "APP_DISPLAY_TITLE", '"业余无线电融合中枢"'
             buildConfigField "String", "APP_EDITION_LABEL", '"公开版"'
-            buildConfigField "String", "DISPLAY_VERSION_LABEL", '"3.2.160（公开版）"'
+            buildConfigField "String", "DISPLAY_VERSION_LABEL", '"3.2.162（公开版）"'
             buildConfigField "String", "UPDATE_VERSION_URL", '"https://hljrsa.cn:50113/releases/ota/arch-public-version.json"'
             buildConfigField "String", "UPDATE_FALLBACK_URL", '"https://hljrsa.cn:50113/releases/ota/arch-public-version.json"'
         }

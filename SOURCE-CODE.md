@@ -1,10 +1,10 @@
 # 源码说明
 
 - 应用：ARCH 公开版
-- 版本：`3.2.160-PUBLIC`
-- versionCode：`678`
+- 版本：`3.2.162-PUBLIC`
+- versionCode：`680`
 - Application ID：`cn.arch.dmr.public`
 
-源码从 2026-11-29 正式构建工作区提取，并裁剪为仅含 `publicEdition` flavor 与公用代码。协会版、海能达版、海外版和公网版源码已迁移到私有仓库，不在本仓库及其提交历史中公开。
+源码来自 2026-12-03 发布构建工作区，仓库只保留 `publicEdition` flavor 和公开版公用代码。
 
-本仓库不包含 APK、AAB、正式签名证书、签名密码、API Token 或用户配置。
+本仓库不包含协会版、海能达版、海外版、公网版、APK、AAB、签名密钥或用户配置。

@@ -228,6 +228,56 @@ public class Prefs {
     public void set(String k, String v) { sp.edit().putString(k, v).apply(); }
     public boolean setSync(String k, String v) { return sp.edit().putString(k, v).commit(); }
 
+    /** User selections are committed immediately so a sudden process stop cannot roll them back. */
+    public void saveDigitalSelection(int tg, int slot, int monitorTg) {
+        sp.edit().putString("tg", String.valueOf(tg))
+                .putString("tgSlot", slot == 2 ? "2" : "1")
+                .putString("monitorTg", String.valueOf(Math.max(0, monitorTg)))
+                .commit();
+    }
+    public void saveBmTg(int tg) { setSync("bmTg", String.valueOf(tg)); }
+    public void saveDstarSelection(String server, String module) {
+        String sid = server == null ? "" : server.trim();
+        String mod = module == null ? "A" : module.trim().toUpperCase(java.util.Locale.US);
+        if (mod.isEmpty()) mod = "A";
+        sp.edit().putString("dstarServer", sid)
+                .putString("dstarModule", mod.substring(0, 1)).commit();
+    }
+    public void saveYsfServer(String id) {
+        if (id != null && !id.trim().isEmpty()) setSync("ysfServer", id.trim());
+    }
+    public void saveNetRoom(String id) {
+        if (id != null && !id.trim().isEmpty()) setSync("netRoom", id.trim());
+    }
+    public void saveLastVoiceMode(int mode) {
+        if (mode >= 0 && mode <= 8) setSync("lastVoiceMode", String.valueOf(mode));
+    }
+    /** Flush current UI selections once more when the activity leaves the foreground. */
+    public void commitSelectionCheckpoint() {
+        sp.edit()
+                .putString("tg", get("tg", "10"))
+                .putString("tgSlot", get("tgSlot", "1"))
+                .putString("monitorTg", get("monitorTg", "0"))
+                .putString("bmTg", get("bmTg", "460451"))
+                .putString("bmServerKey", get("bmServerKey", "4602"))
+                .putString("bmServerName", get("bmServerName", BmServers.name(get("bmServerKey", "4602"))))
+                .putString("bmServerHost", get("bmServerHost", BmServers.host(get("bmServerKey", "4602"))))
+                .putString("bmServerPort", get("bmServerPort", String.valueOf(BmServers.port(get("bmServerKey", "4602")))))
+                .putString("ysfServer", get("ysfServer", "CN-46002"))
+                .putString("dstarServer", get("dstarServer", "XLXHLJ"))
+                .putString("dstarModule", get("dstarModule", "A"))
+                .putString("p25Server", get("p25Server", "P25-46002"))
+                .putString("nxdnServer", get("nxdnServer", "NXDN-46002"))
+                .putString("netRoom", get("netRoom", "room1"))
+                .putString("nrlServerKey", get("nrlServerKey", NrlServers.ARCH_KEY))
+                .putString("nrlServerName", get("nrlServerName", NrlServers.ARCH.name))
+                .putString("nrlServerHost", get("nrlServerHost", NrlServers.ARCH.host))
+                .putString("nrlServerPort", get("nrlServerPort", String.valueOf(NrlServers.ARCH.port)))
+                .putString("nrlGroup", get("nrlGroup", "1004"))
+                .putString("lastVoiceMode", get("lastVoiceMode", "3"))
+                .commit();
+    }
+
     private int i(String k, int def) {
         try { return Integer.parseInt(get(k, String.valueOf(def)).trim()); }
         catch (Exception e) { return def; }
@@ -287,7 +337,7 @@ public class Prefs {
         sp.edit()
                 .putString("nrlGroup:" + key, String.valueOf(safe))
                 .putString("nrlGroup", String.valueOf(safe))
-                .apply();
+                .commit();
     }
     public String nrlCustomServers() { return get("nrlCustomServers", ""); }
     /** NRL defaults to the same callsign/ID as ARCH; the software SSID is fixed by protocol. */
@@ -312,7 +362,7 @@ public class Prefs {
         sp.edit()
                 .putString("nrlPassword:" + key, value)
                 .putString("nrlServerPassword", value)
-                .apply();
+                .commit();
     }
 
     public void saveNrlSelectionState() {
@@ -320,7 +370,7 @@ public class Prefs {
         sp.edit()
                 .putString("nrlPassword:" + key, nrlPassword())
                 .putString("nrlGroup:" + key, String.valueOf(nrlGroup()))
-                .apply();
+                .commit();
     }
 
     public void selectNrlServer(String key, String name, String host, int port, String fallbackPassword) {
@@ -339,7 +389,7 @@ public class Prefs {
                 .putString(scopedGroup, String.valueOf(group))
                 .putString("nrlServerPassword", password)
                 .putString("nrlGroup", String.valueOf(group))
-                .apply();
+                .commit();
     }
 
     private int nrlGroupFor(String serverKey, boolean allowLegacyFallback) {
@@ -363,9 +413,9 @@ public class Prefs {
     public boolean modeNxdn()     { return "1".equals(get("modeNxdn", "0")); }
     public boolean showNxdn()     { return "1".equals(get("showNxdn", BuildConfig.PUBLIC_EDITION ? "0" : "1")); }
     public String nxdnServer()    { return get("nxdnServer", "NXDN-46002").trim(); }
-    public void setNxdnServer(String id) { set("nxdnServer", id == null || id.trim().isEmpty() ? "NXDN-46002" : id.trim()); }
+    public void setNxdnServer(String id) { setSync("nxdnServer", id == null || id.trim().isEmpty() ? "NXDN-46002" : id.trim()); }
     public String p25Server()     { return get("p25Server", "P25-46002").trim(); }
-    public void setP25Server(String id) { set("p25Server", id == null || id.trim().isEmpty() ? "P25-46002" : id.trim()); }
+    public void setP25Server(String id) { setSync("p25Server", id == null || id.trim().isEmpty() ? "P25-46002" : id.trim()); }
     public String dstarServer()  { return get("dstarServer", "XLXHLJ"); }
     public String dstarModule()  { String v = get("dstarModule", "A").trim().toUpperCase(java.util.Locale.US); return v.isEmpty() ? "A" : v.substring(0, 1); }
     public String dstarCallsign() { String v=get("dstarCallsign", callsign()); return v == null || v.trim().isEmpty() ? callsign() : v.trim().toUpperCase(java.util.Locale.US); }
@@ -498,10 +548,10 @@ public class Prefs {
     public int    bmServerPort(){ return i("bmServerPort", BmServers.port(bmServerKey())); }
     public void setBmServer(String key) {
         String[] s = BmServers.find(key);
-        set("bmServerKey", s[0]);
-        set("bmServerName", s[1]);
-        set("bmServerHost", s[2]);
-        set("bmServerPort", s[3]);
+        sp.edit().putString("bmServerKey", s[0])
+                .putString("bmServerName", s[1])
+                .putString("bmServerHost", s[2])
+                .putString("bmServerPort", s[3]).commit();
     }
 
     // Independent DMR networks use their own ID/ESSID/password. BM keeps the legacy unified account.

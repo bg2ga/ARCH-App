@@ -16,13 +16,15 @@ final class ContactBook {
     private final Context ctx;
     private final SparseArray<String> map = new SparseArray<>(16384);
     private volatile boolean loaded;
+    private volatile boolean lastRefreshSucceeded;
     private volatile String lastError;
 
     ContactBook(Context c) { ctx = c.getApplicationContext(); }
 
-    /** 启动时只读取本地缓存，不自动联网下载。 */
+    /** 启动先显示本地缓存；缓存缺失/过期/过少时自动在后台更新，并各通知一次完成回调。 */
     void loadAsync(final Runnable done) {
         new Thread(() -> {
+            boolean notified = false;
             try {
                 File f = new File(ctx.getFilesDir(), "contacts.json.gz");
                 long last = ctx.getSharedPreferences("arch", Context.MODE_PRIVATE).getLong(LAST_KEY, 0);
@@ -31,20 +33,25 @@ final class ContactBook {
                     try {
                         parse(f);
                         loaded = true;
+                        lastRefreshSucceeded = true;
+                        lastError = null;
+                        if (done != null) done.run();
+                        notified = true;
                     } catch (Throwable t) {
                         lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
                     }
                 }
-                // 旧版只读缓存，导致新注册/新增呼号长期查不到；过期或数据过少时自动后台刷新。
+                // 旧版只读缓存会让新增呼号长期查不到；过期或数据过少时自动刷新。
                 if (cold || System.currentTimeMillis() - last > REFRESH_MS || count() < 1000) {
                     try {
                         load(true);
                     } catch (Throwable t) {
                         lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
                     }
+                    if (done != null) { done.run(); notified = true; }
                 }
             } finally {
-                if (done != null) done.run();
+                if (done != null && !notified) done.run();
             }
         }, "arch-contacts-cache").start();
     }
@@ -61,17 +68,30 @@ final class ContactBook {
     }
 
     String lastError() { return lastError; }
+    boolean lastRefreshSucceeded() { return lastRefreshSucceeded; }
 
     private void load(boolean force) throws Exception {
         File f = new File(ctx.getFilesDir(), "contacts.json.gz");
         long last = ctx.getSharedPreferences("arch", Context.MODE_PRIVATE).getLong(LAST_KEY, 0);
-        if (force || !f.exists() || System.currentTimeMillis() - last > REFRESH_MS) {
-            if (download(f)) ctx.getSharedPreferences("arch", Context.MODE_PRIVATE)
-                    .edit().putLong(LAST_KEY, System.currentTimeMillis()).apply();
+        boolean needed = force || !f.exists() || System.currentTimeMillis() - last > REFRESH_MS;
+        boolean refreshed = false;
+        if (needed) {
+            refreshed = download(f);
+            if (refreshed) {
+                ctx.getSharedPreferences("arch", Context.MODE_PRIVATE)
+                        .edit().putLong(LAST_KEY, System.currentTimeMillis()).commit();
+            } else {
+                lastRefreshSucceeded = false;
+                lastError = "通讯录下载失败";
+            }
         }
         if (!f.exists()) return;
         parse(f);
         loaded = true;
+        if (!needed || refreshed) {
+            lastRefreshSucceeded = true;
+            lastError = null;
+        }
     }
 
     private boolean download(File f) {
@@ -83,7 +103,8 @@ final class ContactBook {
             c.setRequestProperty("Accept-Encoding", "identity");
             c.setRequestProperty("User-Agent", "ARCH-Android/" + BuildConfig.VERSION_NAME);
             c.setInstanceFollowRedirects(true);
-            if (c.getResponseCode() != 200) return false;
+            int code = c.getResponseCode();
+            if (code != 200) { lastError = "通讯录服务器 HTTP " + code; return false; }
             try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(tmp)) {
                 byte[] b = new byte[32768];
                 int n;
